@@ -29,6 +29,9 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import android.util.Base64
+import androidx.core.content.FileProvider
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -108,6 +111,10 @@ class MainActivity : AppCompatActivity() {
                 .setAcceptThirdPartyCookies(this, true)
 
             addJavascriptInterface(AppBridge(), "AndroidApp")
+            addJavascriptInterface(
+    PdfShareBridge(),
+    "AndroidPdfShare"
+)
         }
 
         offlineView = createOfflineView()
@@ -621,6 +628,109 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    
+// Native Android PDF Share Bridge
+inner class PdfShareBridge {
+
+    @JavascriptInterface
+    fun sharePdf(base64: String, fileName: String) {
+
+        try {
+            if (base64.isBlank()) {
+                throw IllegalArgumentException("PDF ফাইল খালি")
+            }
+
+            val safeName = fileName
+                .substringAfterLast("/")
+                .substringAfterLast("\\")
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "Event_Report.pdf" }
+                .let {
+                    if (it.endsWith(".pdf", ignoreCase = true)) {
+                        it
+                    } else {
+                        "$it.pdf"
+                    }
+                }
+
+            // PDF temporary file তৈরি
+            val sharedDir = File(cacheDir, "shared")
+
+            if (!sharedDir.exists()) {
+                sharedDir.mkdirs()
+            }
+
+            val pdfFile = File(sharedDir, safeName)
+
+            val pdfBytes = Base64.decode(
+                base64,
+                Base64.DEFAULT
+            )
+
+            pdfFile.writeBytes(pdfBytes)
+
+            // FileProvider URI
+            val pdfUri = FileProvider.getUriForFile(
+                this@MainActivity,
+                "$packageName.fileprovider",
+                pdfFile
+            )
+
+            // Android Native Share Intent
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+
+                type = "application/pdf"
+
+                putExtra(
+                    Intent.EXTRA_STREAM,
+                    pdfUri
+                )
+
+                clipData = android.content.ClipData.newUri(
+                    contentResolver,
+                    safeName,
+                    pdfUri
+                )
+
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+
+            runOnUiThread {
+
+                try {
+                    startActivity(
+                        Intent.createChooser(
+                            shareIntent,
+                            "PDF শেয়ার করুন"
+                        )
+                    )
+
+                } catch (e: Exception) {
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Share Sheet খোলা যায়নি: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+
+        } catch (e: Exception) {
+
+            runOnUiThread {
+
+                Toast.makeText(
+                    this@MainActivity,
+                    "PDF Share Error: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+}
+
     // Save WebView State
     override fun onSaveInstanceState(outState: Bundle) {
 
@@ -638,6 +748,7 @@ class MainActivity : AppCompatActivity() {
         if (::webView.isInitialized) {
 
             webView.removeJavascriptInterface("AndroidApp")
+            webView.removeJavascriptInterface("AndroidPdfShare")
             webView.stopLoading()
             webView.loadUrl("about:blank")
             webView.destroy()
